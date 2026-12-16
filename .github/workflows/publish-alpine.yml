@@ -1,0 +1,57 @@
+name: Publish Oathkeeper Alpine
+
+on:
+  push:
+    branches: [v26.2.0-cors]
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: publish-alpine-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    if: github.repository == 'microconsortium/oathkeeper'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      IMAGE: ghcr.io/microconsortium/oathkeeper
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            oryx/go.sum
+
+      - name: Test error handlers
+        run: go test -mod=readonly ./pipeline/errors
+
+      - name: Build and verify Alpine image
+        run: |
+          context="$(mktemp -d)"
+          go build -mod=readonly -trimpath \
+            -ldflags="-s -w -X github.com/ory/oathkeeper/x.Version=$GITHUB_REF_NAME -X github.com/ory/oathkeeper/x.Commit=$GITHUB_SHA -X github.com/ory/oathkeeper/x.Date=$(date -u +%FT%TZ)" \
+            -o "$context/oathkeeper" .
+          docker build --platform linux/amd64 -f .docker/Dockerfile-alpine \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$GITHUB_REF_NAME" \
+            -t "$IMAGE:sha-$GITHUB_SHA" -t "$IMAGE:$GITHUB_REF_NAME" "$context"
+          docker run --rm "$IMAGE:$GITHUB_REF_NAME" version | grep -F "$GITHUB_SHA"
+          docker run --rm --entrypoint sh "$IMAGE:$GITHUB_REF_NAME" -c 'sleep 0'
+
+      - name: Push to GitHub Container Registry
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:sha-$GITHUB_SHA"
+          docker push "$IMAGE:$GITHUB_REF_NAME"

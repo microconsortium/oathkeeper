@@ -22,7 +22,8 @@ var _ Handler = new(ErrorJSON)
 
 type (
 	ErrorJSONConfig struct {
-		Verbose bool `json:"verbose"`
+		Verbose bool          `json:"verbose"`
+		CORS    ErrorJSONCORS `json:"cors"`
 	}
 	ErrorJSON struct {
 		c configuration.Provider
@@ -82,7 +83,7 @@ func (a *ErrorJSON) Handle(w http.ResponseWriter, r *http.Request, config json.R
 		}
 	}
 
-	a.d.Writer().WriteError(w, r, handleError)
+	a.d.Writer().WriteError(c.CORS.wrap(w, r), r, handleError)
 	return nil
 }
 
